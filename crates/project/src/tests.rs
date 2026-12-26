@@ -989,10 +989,32 @@ fn dirty_spans_reach_expressions_that_compute_layer_names() {
     let reaches_reader = |expression: &str| dirty(expression).iter().any(|&(s, e)| s <= split && e >= end);
     assert!(reaches_reader(r#"var c = thisLayer["containing" + "Comp"]; value"#));
     assert!(reaches_reader(r#"var k = "x"; this[k]"#));
-    assert!(reaches_reader(r#"eval("value")"#));
-    // Numbered elements and array literals read nothing else.
-    assert!(!reaches_reader("[value[0], value[1]]"));
-    assert!(!reaches_reader("wiggle(2, 10)"));
+    for unusual in [
+        r#"eval("value")"#,
+        r#"thisLayer?.[k]"#,
+        r#"var {[k]: v} = a; v"#,
+        r#"var t = thisLayer; value"#,
+        r#"Reflect.get(a, k)"#,
+        r#"Object.values(a)"#,
+        r#"thisLayer("con" + "tainingComp")"#,
+        r#"this.constructor"#,
+        r#"Function("return 1")()"#,
+        r#"thisProperty.propertyGroup(1); f(this)"#,
+        r#"a.\u0063ontainingThing"#,
+    ] {
+        assert!(reaches_reader(unusual), "{unusual}");
+    }
+    // Numbered elements, array literals and plain members read nothing else.
+    for plain in [
+        "[value[0], value[1]]",
+        "wiggle(2, 10)",
+        "thisLayer.transform.opacity; value",
+        "this.value",
+        "return_[0]; value",
+        "function f() { return [time, 0] } f()",
+    ] {
+        assert!(!reaches_reader(plain), "{plain}");
+    }
 }
 
 #[test]
