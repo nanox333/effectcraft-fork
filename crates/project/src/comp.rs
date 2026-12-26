@@ -448,13 +448,15 @@ impl Comp {
         // footage, the project or its precomp's source, or its layer's `index` (a layer added or
         // removed above shifts it). Its parent and the layers it picks in an effect are read
         // through `referenced_layers` below.
+        // Names can also be computed (`thisLayer["contain" + "ingComp"]`), so any computed member
+        // access or `eval` counts too.
         // ponytail: text heuristic; misses another layer reached through a variable from a call
-        // without those words. Upgrade: record reads in the expression host.
+        // without those words, or through reflection. Upgrade: record reads in the expression host.
         fn reads_outside(g: &PropGroup) -> bool {
             g.children.iter().any(|c| match c {
                 Node::Prop(p) => p.expr.as_ref().is_some_and(|e| {
                     let t = e.text.to_lowercase().replace("thislayer", "");
-                    ["comp", "layer", "footage", "project", "source", "index"].iter().any(|w| t.contains(w))
+                    ["comp", "layer", "footage", "project", "source", "index", "eval"].iter().any(|w| t.contains(w)) || has_computed_member(&e.text)
                 }),
                 Node::Group(g) => reads_outside(g),
             })
@@ -606,4 +608,19 @@ impl Comp {
         }
         std::borrow::Cow::Owned(c)
     }
+}
+
+/// Whether `text` reads a member by a name it works out (`a[b]`, `a["x" + y]`), as opposed to an
+/// array literal or a numbered element (`value[0]`).
+fn has_computed_member(text: &str) -> bool {
+    text.match_indices('[').any(|(at, _)| {
+        let (before, rest) = text.split_at(at);
+        let before = before.trim_end();
+        let member = before.ends_with([')', ']']) || {
+            let word = before.rsplit(|c: char| !(c.is_alphanumeric() || c == '_' || c == '$')).next().unwrap_or("");
+            !word.is_empty() && word != "return"
+        };
+        let inside = rest.get(1..).and_then(|r| r.split(']').next()).unwrap_or("").trim();
+        member && !inside.chars().all(|c| c.is_ascii_digit())
+    })
 }

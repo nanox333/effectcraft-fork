@@ -959,6 +959,42 @@ fn dirty_spans_follow_nested_edits_through_shared_layers() {
     assert_eq!(q.dirty_spans(&p, id, &p.heard_layers(), false), Some(vec![(cut + offset - fd, end)]));
 }
 
+/// #5767: an expression that computes the names it reads can show any nested edit, also outside
+/// the precomp layer's span.
+#[test]
+fn dirty_spans_reach_expressions_that_compute_layer_names() {
+    let (mut p, inner) = project_with_layer();
+    let mut outer = p.comp(inner).unwrap().clone();
+    outer.shutter_angle = 0.0;
+    outer.shutter_phase = 0.0;
+    let split = Tick::from_seconds_f64(3.0);
+    let end = outer.layers[0].out_point;
+    let mut reader = outer.layers[0].clone();
+    reader.id = crate::LayerId(p.alloc());
+    reader.in_point = split;
+    outer.layers[0].id = crate::LayerId(p.alloc());
+    outer.layers[0].source = LayerSource::Comp { item: inner };
+    outer.layers[0].out_point = split;
+    outer.layers.push(reader);
+    let id = p.add_item("Outer", effectcraft_color::Label::None, None, ItemKind::Comp(outer.into()));
+    let dirty = |expression: &str| {
+        let mut p = p.clone();
+        let reader = &mut p.comp_mut(id).unwrap().layers[1];
+        reader.props.prop_mut("transform/position").unwrap().expr = Some(crate::Expression { text: expression.into(), enabled: true });
+        let mut q = p.clone();
+        let c = q.comp_mut(inner).unwrap();
+        c.layers[0].out_point = Tick::from_seconds_f64(2.0);
+        q.dirty_spans(&p, id, &p.heard_layers(), false).unwrap()
+    };
+    let reaches_reader = |expression: &str| dirty(expression).iter().any(|&(s, e)| s <= split && e >= end);
+    assert!(reaches_reader(r#"var c = thisLayer["containing" + "Comp"]; value"#));
+    assert!(reaches_reader(r#"var k = "x"; this[k]"#));
+    assert!(reaches_reader(r#"eval("value")"#));
+    // Numbered elements and array literals read nothing else.
+    assert!(!reaches_reader("[value[0], value[1]]"));
+    assert!(!reaches_reader("wiggle(2, 10)"));
+}
+
 #[test]
 fn match_paths_count_only_matching_siblings_at_each_level() {
     use crate::{PropGroup, Property};
